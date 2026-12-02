@@ -1,14 +1,16 @@
-# {{description}}
+# Parse `robots.txt`, `robots` meta and headers
 
-[![Latest version](https://img.shields.io/github/v/release/{{owner}}/{{repository}}?style=flat-square)](https://github.com/{{owner}}/{{repository}}/releases)
-[![Tests](https://img.shields.io/github/actions/workflow/status/{{owner}}/{{repository}}/ci.yml?branch=main&style=flat-square)](https://github.com/{{owner}}/{{repository}}/actions/workflows/ci.yml)
-[![Go Reference](https://pkg.go.dev/badge/github.com/{{owner}}/{{repository}}.svg)](https://pkg.go.dev/github.com/{{owner}}/{{repository}})
+[![Latest version](https://img.shields.io/github/v/release/spatie/robots-txt-go?style=flat-square)](https://github.com/spatie/robots-txt-go/releases)
+[![Tests](https://img.shields.io/github/actions/workflow/status/spatie/robots-txt-go/ci.yml?branch=main&style=flat-square)](https://github.com/spatie/robots-txt-go/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/spatie/robots-txt-go.svg)](https://pkg.go.dev/github.com/spatie/robots-txt-go)
 
-{{description}}
+Determine if a page may be crawled from robots.txt, robots meta tags and robot headers.
+
+This is the Go port of [spatie/robots-txt](https://github.com/spatie/robots-txt).
 
 ## Support us
 
-[<img src="https://spatie.be/github-ad-image/{{repository}}.jpg" alt="Support Spatie's open source work" width="419px" />](https://spatie.be/github-ad-click/{{repository}})
+[<img src="https://spatie.be/github-ad-image/robots-txt-go.jpg" alt="Support Spatie's open source work" width="419px" />](https://spatie.be/github-ad-click/robots-txt-go)
 
 We invest a lot of resources into creating [best in class open source packages](https://spatie.be/open-source). You can support us by [buying one of our paid products](https://spatie.be/open-source/support-us).
 
@@ -16,23 +18,31 @@ We highly appreciate you sending us a postcard from your hometown, mentioning wh
 
 ## Installation
 
-Requires Go 1.27 or newer. After the first release:
+Requires Go 1.27 or newer. You can install the package with Go:
 
 ```sh
-go get github.com/{{owner}}/{{repository}}@v0.1.0
+go get github.com/spatie/robots-txt-go@v0.1.0
 ```
-
-During development, use `go work init . ../{{repository}}` from a neighboring application instead of committing a local `replace` directive.
 
 ## Usage
 
 ```go
-import "github.com/{{owner}}/{{repository}}"
+import "github.com/spatie/robots-txt-go"
 
-greeting := {{package_name}}.Greet("Freek")
+txt := robots.ParseTxt(`
+  User-agent: *
+  Disallow: /admin
+  Crawl-delay: 1.5
+`)
+txt.Allows("/admin", "google") // false
+reason := txt.WhyDisallows("/admin", "google")[0]
+// reason.UserAgent is "*" and reason.BasePath is "/admin".
+txt.CrawlDelay() // "1.5", true
 ```
 
-See the [documentation](https://spatie.be/docs/{{repository}}/v1/introduction).
+Use `robots.Robots{}` to check a page with `MayIndex(ctx, url)` or `MayFollowOn(ctx, url)`. Set `UserAgent`, `Client` or `Txt` to customize the checker.
+
+See the [documentation](https://spatie.be/docs/robots-txt-go/v1/introduction).
 
 ## Testing
 
@@ -54,8 +64,9 @@ Please review [our security policy](SECURITY.md) on how to report security vulne
 
 ## Credits
 
+- [Brent Roose](https://github.com/brendt)
 - [Freek Van der Herten](https://github.com/freekmurze)
-- [All Contributors](https://github.com/{{owner}}/{{repository}}/graphs/contributors)
+- [All Contributors](https://github.com/spatie/robots-txt-go/graphs/contributors)
 
 ## License
 
