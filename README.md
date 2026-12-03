@@ -6,8 +6,6 @@
 
 Determine if a page may be crawled from robots.txt, robots meta tags and robot headers.
 
-This is the Go port of [spatie/robots-txt](https://github.com/spatie/robots-txt).
-
 ## Support us
 
 [<img src="https://spatie.be/github-ad-image/robots-txt-go.jpg" alt="Support Spatie's open source work" width="419px" />](https://spatie.be/github-ad-click/robots-txt-go)
@@ -27,20 +25,36 @@ go get github.com/spatie/robots-txt-go@v0.1.0
 ## Usage
 
 ```go
-import "github.com/spatie/robots-txt-go"
+import (
+    "context"
 
-txt := robots.ParseTxt(`
-  User-agent: *
-  Disallow: /admin
-  Crawl-delay: 1.5
-`)
-txt.Allows("/admin", "google") // false
-reason := txt.WhyDisallows("/admin", "google")[0]
-// reason.UserAgent is "*" and reason.BasePath is "/admin".
-txt.CrawlDelay() // "1.5", true
+    "github.com/spatie/robots-txt-go"
+)
+
+func mayIndex(ctx context.Context, url string) (bool, error) {
+    checker := robots.Robots{}
+    return checker.MayIndex(ctx, url)
+}
 ```
 
-Use `robots.Robots{}` to check a page with `MayIndex(ctx, url)` or `MayFollowOn(ctx, url)`. Set `UserAgent`, `Client` or `Txt` to customize the checker.
+Use `MayFollowOn(ctx, url)` to check whether links may be followed. You can also parse robots.txt content directly:
+
+```go
+func allowsAdmin() bool {
+    txt := robots.ParseTxt(`
+      User-agent: *
+      Disallow: /admin
+      Crawl-delay: 1.5
+    `)
+    return txt.Allows("/admin", "google") // false
+}
+```
+
+`txt.WhyDisallows("/admin", "google")[0].UserAgent` is `"*"`. `txt.CrawlDelay()` returns `"1.5", true`.
+
+You can also specify a user agent with `robots.Robots{UserAgent: "UserAgent007"}`.
+
+By default, `Robots` will look for a `robots.txt` file on `https://host.com/robots.txt`. To use another location, load it with `checker.ReadTxt(ctx, source)`, check the error, and assign the result to `checker.Txt`. The source can be an HTTP(S) URL or a local path such as `"public/robots.txt"`.
 
 See the [documentation](https://spatie.be/docs/robots-txt-go/v1/introduction).
 
