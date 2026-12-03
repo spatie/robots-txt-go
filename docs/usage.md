@@ -6,13 +6,13 @@ weight: 3
 ## Checking a page
 
 ```go
-checker := robots.Robots{}
-
-mayIndex, err := checker.MayIndex(ctx, "https://www.spatie.be/nl/admin")
-mayFollow, err := checker.MayFollowOn(ctx, "https://www.spatie.be/nl/admin")
+func mayIndex(ctx context.Context, url string) (bool, error) {
+    checker := robots.Robots{}
+    return checker.MayIndex(ctx, url)
+}
 ```
 
-Examples assume a `context.Context` named `ctx`. Handle each returned error before using its result.
+Import `context` and `github.com/spatie/robots-txt-go`. To check link following instead, return `checker.MayFollowOn(ctx, url)`. Both methods return a decision and an error, so the caller must check the error before using the decision.
 
 `MayIndex` first checks robots.txt. If crawling is allowed, it reads the page and checks its robots meta tag and global X-Robots-Tag headers. `MayFollowOn` checks only the page's meta tag and global headers, not robots.txt.
 
