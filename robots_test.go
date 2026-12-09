@@ -79,8 +79,8 @@ func TestGroupsAndDelays(t *testing.T) {
 		}
 	}
 	fallback := robots.ParseTxt("User-agent: *\nAllow: /shared\nUser-agent: bot\nDisallow: /shared")
-	if !fallback.Allows("/shared", "bot") {
-		t.Fatal("independent global allow fallback")
+	if fallback.Allows("/shared", "bot") || !fallback.Allows("/shared", "unknown") {
+		t.Fatal("only unmatched agents inherit global allow rules")
 	}
 	partial := txt.WithPartialMatches()
 	if partial.Allows("/private", "Mozilla Bot/1") || partial.Allows("/global", "Mozilla Bot/1") {
@@ -105,12 +105,121 @@ func TestGroupsAndDelays(t *testing.T) {
 		t.Fatal("ignored global delay")
 	}
 	repeated := robots.ParseTxt("User-agent: bot\nDisallow: /old\nUser-agent: bot\nDisallow: /new")
-	if !repeated.Allows("/old", "bot") || repeated.Allows("/new", "bot") {
-		t.Fatal("repeated groups replace rules")
+	if repeated.Allows("/old", "bot") || repeated.Allows("/new", "bot") {
+		t.Fatal("repeated groups combine rules")
 	}
 	var zero robots.Txt
 	if !zero.Allows("/") {
 		t.Fatal("zero value")
+	}
+}
+
+func TestLineParsing(t *testing.T) {
+	for _, tc := range []struct {
+		name, content, denied, allowed, delay string
+	}{
+		{"trailing comments", "# full-line comment\nUser-agent: foobot # our crawler\nDisallow: /private # keep out\nAllow: /private/public#ok\nCrawl-delay: 2.5 # seconds\n", "/private", "/private/public", "2.5"},
+		{"tabs", "User-agent:\t foobot\t\nDisallow: \t/private\t\nAllow:\t/private/public\t\nCrawl-delay:\t5\t\n", "/private", "/private/public", "5"},
+		{"encoded hashes", "User-agent: foobot\nDisallow: /private%23part#comment\nAllow: /private%23part/public#comment\nCrawl-delay: 3\n", "/private%23part", "/private%23part/public", "3"},
+		{"mixed line endings", "User-agent: foobot\rDisallow: /private\r\nAllow: /private/public\nCrawl-delay: 3\r", "/private", "/private/public", "3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			txt := robots.ParseTxt(tc.content)
+			if txt.Allows(tc.denied, "foobot") || !txt.Allows(tc.allowed, "foobot") || !txt.Allows("/other", "foobot") {
+				t.Fatal("parsed rules did not match")
+			}
+			if delay, ok := txt.CrawlDelay("foobot"); !ok || delay != tc.delay {
+				t.Fatalf("delay = %q, %v", delay, ok)
+			}
+			want := []robots.Disallow{{"foobot", tc.denied}}
+			if got := txt.WhyDisallows(tc.denied+"/page", "foobot"); !reflect.DeepEqual(got, want) {
+				t.Fatalf("reasons = %#v, want %#v", got, want)
+			}
+			if tc.name == "encoded hashes" && !txt.Allows("/private", "foobot") {
+				t.Fatal("encoded hash was stripped")
+			}
+		})
+	}
+	for _, eol := range []string{"\n", "\r\n", "\r"} {
+		t.Run(fmt.Sprintf("line ending %q", eol), func(t *testing.T) {
+			txt := robots.ParseTxt(strings.Join([]string{"User-agent: foobot", "Disallow: /private", "Allow: /private/public", "Crawl-delay: 2.5", "User-agent: barbot", "Disallow: /", "Crawl-delay: 7"}, eol))
+			if txt.Allows("/private", "foobot") || !txt.Allows("/private/public", "foobot") || !txt.Allows("/other", "foobot") || txt.Allows("/other", "barbot") {
+				t.Fatal("line endings changed rule selection")
+			}
+			for agent, want := range map[string]string{"foobot": "2.5", "barbot": "7"} {
+				if delay, ok := txt.CrawlDelay(agent); !ok || delay != want {
+					t.Fatalf("CrawlDelay(%q) = %q, %v", agent, delay, ok)
+				}
+			}
+		})
+	}
+	txt := robots.ParseTxt("User-agent: foobot\n \t# comment\n\nUser-agent: barbot\nDisallow: # empty rule\nAllow: # empty rule\nCrawl-delay: 1.5\n")
+	for _, agent := range []string{"foobot", "barbot"} {
+		if !txt.Allows("/anything", agent) {
+			t.Fatal("comment created a rule")
+		}
+		if delay, ok := txt.CrawlDelay(agent); !ok || delay != "1.5" {
+			t.Fatal("comment separated user agents")
+		}
+	}
+}
+
+func TestProductTokenGroups(t *testing.T) {
+	for _, group := range []string{"MyBot", "MyBot/1.0"} {
+		txt := robots.ParseTxt("User-agent: *\nDisallow: /admin/\nCrawl-delay: 20\n\nUser-agent: " + group + "\nDisallow: /private/\nCrawl-delay: 10\n")
+		for _, agent := range []string{"MyBot", " MyBot/2.0 (+https://example.com/bot) "} {
+			if txt.Allows("/private/page", agent) || !txt.Allows("/admin/page", agent) {
+				t.Fatalf("group %q did not match %q", group, agent)
+			}
+			if delay, ok := txt.CrawlDelay(agent); !ok || delay != "10" {
+				t.Fatalf("CrawlDelay(%q) = %q, %v", agent, delay, ok)
+			}
+			want := []robots.Disallow{{"mybot", "/private/"}}
+			for _, configured := range []*robots.Txt{txt, txt.WithPartialMatches()} {
+				if got := configured.WhyDisallows("/private/page", agent); !reflect.DeepEqual(got, want) {
+					t.Fatalf("reasons = %#v, want %#v", got, want)
+				}
+			}
+		}
+	}
+	txt := robots.ParseTxt("User-agent: Bot.One\nDisallow: /one/\nCrawl-delay: 3\n\nUser-agent: Bot.Two\nDisallow: /two/\nCrawl-delay: 7\n")
+	for _, agent := range []string{"Bot.One", "BOT.ONE/1.0 (+https://example.com)"} {
+		if txt.Allows("/one/page", agent) || !txt.Allows("/two/page", agent) {
+			t.Fatal("distinct product tokens were combined")
+		}
+		if delay, ok := txt.CrawlDelay(agent); !ok || delay != "3" {
+			t.Fatalf("delay = %q, %v", delay, ok)
+		}
+		if got := txt.WhyDisallows("/one/page", agent); !reflect.DeepEqual(got, []robots.Disallow{{"bot.one", "/one/"}}) {
+			t.Fatalf("reasons = %#v", got)
+		}
+	}
+	if !txt.WithPartialMatches().Allows("/two/page", "Bot.One") || txt.Allows("/two/page", "Bot.Two") {
+		t.Fatal("punctuated agents must remain distinct in both modes")
+	}
+}
+
+func TestSelectedAndRepeatedGroups(t *testing.T) {
+	txt := robots.ParseTxt("User-agent: *\nDisallow: /\nAllow: /public/products/\n\nUser-agent: mybot\nDisallow: /public/\n")
+	if txt.Allows("/public/products/shoes", "mybot") || !txt.Allows("/public/products/shoes") {
+		t.Fatal("named group inherited global allows")
+	}
+	txt = robots.ParseTxt("User-agent: *\nDisallow: /\n\nUser-agent: MyBot\n")
+	if !txt.Allows("/private", "mybot") || txt.WhyDisallows("/private", "MyBot/1.0") != nil || txt.Allows("/private", "OtherBot") || !txt.IgnoreGlobalGroup().Allows("/private", "OtherBot") {
+		t.Fatal("empty named group must override global rules")
+	}
+	txt = robots.ParseTxt("User-agent: MyBot\nUser-agent: OtherBot\nDisallow: /private/\n\nUser-agent: *\nDisallow: /global/\n\nUser-agent: MYBOT/1.0\nAllow: /private/public/\n\nUser-agent: *\nDisallow: /other/\n")
+	if txt.Allows("/private/page", "MyBot") || !txt.Allows("/private/public/page", "MyBot") || txt.Allows("/private/public/page", "OtherBot") {
+		t.Fatal("repeated groups lost shared rules or combined distinct agents")
+	}
+	for _, path := range []string{"/global/page", "/other/page"} {
+		if txt.Allows(path, "UnknownBot") || !txt.Allows(path, "MyBot") {
+			t.Fatal("repeated global groups did not combine")
+		}
+	}
+	txt = robots.ParseTxt("User-agent: mybot\nDisallow: /a/\nAllow: /a/public\n\nUser-agent: *\nDisallow: /private/\n\nUser-agent: mybot\nDisallow: /b/\n")
+	if txt.Allows("/a/page", "mybot") || !txt.Allows("/a/public", "mybot") || txt.Allows("/b/page", "mybot") || !txt.Allows("/private/page", "mybot") {
+		t.Fatal("repeated groups lost allows or disallows")
 	}
 }
 
@@ -212,8 +321,10 @@ func TestHTTPAndCustomization(t *testing.T) {
 			t.Fatalf("follow %s = %v, %v", tc.path, follow, err)
 		}
 	}
-	if allowed, err := r.MayIndex(ctx, srv.URL+"/agent", "google"); err != nil || allowed {
-		t.Fatalf("override = %v, %v", allowed, err)
+	for _, agent := range []string{"google", "Google/1.0 (+https://example.com/bot)"} {
+		if allowed, err := r.MayIndex(ctx, srv.URL+"/agent", agent); err != nil || allowed {
+			t.Fatalf("override %q = %v, %v", agent, allowed, err)
+		}
 	}
 	if _, err := r.MayIndex(ctx, srv.URL+"/missing"); err == nil {
 		t.Fatal("page status must error")

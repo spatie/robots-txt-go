@@ -19,7 +19,7 @@ We highly appreciate you sending us a postcard from your hometown, mentioning wh
 Requires Go 1.27 or newer. You can install the package with Go:
 
 ```sh
-go get github.com/spatie/robots-txt-go@v0.1.0
+go get github.com/spatie/robots-txt-go@v0.1.1
 ```
 
 ## Usage
@@ -51,6 +51,10 @@ func allowsAdmin() bool {
 ```
 
 `txt.WhyDisallows("/admin", "google")[0].UserAgent` is `"*"`. `txt.CrawlDelay()` returns `"1.5", true`.
+
+User-agent groups match case-insensitive product tokens, so `GPTBot`, `GPTBot/1.0` and `GPTBot/2.0 (+https://example.com/bot)` select the same group. Repeated groups combine their rules. A named group uses only its own Allow and Disallow rules, even when it is empty. Agents without a matching group use the global `*` rules.
+
+The parser accepts LF, CRLF, CR and mixed line endings, tabs after colons, and trailing `#` comments. Percent-encoded `%23` remains part of a rule.
 
 You can also specify a user agent with `robots.Robots{UserAgent: "UserAgent007"}`.
 

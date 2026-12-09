@@ -26,14 +26,15 @@ type Txt struct {
 	partial, ignoreGlobal bool
 }
 
-// ParseTxt parses literal content without I/O. Repeated agent groups replace rules.
+// ParseTxt parses literal content without I/O. Repeated agent groups combine rules.
 func ParseTxt(content string) *Txt {
 	t := &Txt{content: content}
 	var agents, delayAgents []int
 	seenRule, agentList := false, false
-	for _, line := range strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
+	for _, line := range strings.FieldsFunc(content, func(r rune) bool { return r == '\r' || r == '\n' }) {
+		line, _, _ = strings.Cut(line, "#")
 		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
+		if line == "" {
 			continue
 		}
 		lower := strings.ToLower(line)
@@ -46,7 +47,7 @@ func ParseTxt(content string) *Txt {
 				delayAgents = nil
 				agentList = true
 			}
-			agent := strings.Trim(strings.ReplaceAll(lower, "user-agent", ""), ": ")
+			agent := productToken(strings.Trim(strings.ReplaceAll(lower, "user-agent", ""), ": \t"))
 			i := 0
 			for i < len(t.groups) && t.groups[i].agent != agent {
 				i++
@@ -54,7 +55,6 @@ func ParseTxt(content string) *Txt {
 			if i == len(t.groups) {
 				t.groups = append(t.groups, group{agent: agent})
 			}
-			t.groups[i].allows, t.groups[i].disallows = nil, nil
 			agents = append(agents, i)
 			delayAgents = append(delayAgents, i)
 			continue
@@ -95,7 +95,7 @@ func suffix(s string, n int) string {
 	if len(s) < n {
 		return ""
 	}
-	return strings.Trim(s[n:], ": ")
+	return strings.Trim(s[n:], ": \t")
 }
 
 func (r rule) matches(path string) bool {
@@ -132,7 +132,7 @@ func (t Txt) Content() string { return t.content }
 // WithPartialMatches combines contained agent names and the global group.
 func (t Txt) WithPartialMatches() *Txt { t.partial = true; return &t }
 
-// ExactMatchesOnly restores exact agent matching with global fallback.
+// ExactMatchesOnly restores product-token matching with global fallback.
 func (t Txt) ExactMatchesOnly() *Txt { t.partial = false; return &t }
 
 // IgnoreGlobalGroup excludes wildcard rules and delays.
@@ -148,9 +148,28 @@ func agentName(agents []string) string {
 	return strings.ToLower(strings.TrimSpace(agents[0]))
 }
 
+func productToken(agent string) string {
+	if i := strings.IndexAny(agent, "/ \t\r\n\v\f"); i > 0 {
+		return agent[:i]
+	}
+	return agent
+}
+
+func (t Txt) groupFor(agent string) string {
+	token := productToken(agent)
+	for _, g := range t.groups {
+		if g.agent == token {
+			return token
+		}
+	}
+	return "*"
+}
+
 func (t Txt) rules(agent string, allow bool) []rule {
-	var exact, global, partial []rule
-	found := false
+	if !t.partial {
+		agent = t.groupFor(agent)
+	}
+	var partial []rule
 	for _, g := range t.groups {
 		if t.ignoreGlobal && g.agent == "*" {
 			continue
@@ -158,28 +177,15 @@ func (t Txt) rules(agent string, allow bool) []rule {
 		rules := g.disallows
 		if allow {
 			rules = g.allows
-			if len(rules) == 0 {
-				continue
-			}
 		}
-		if g.agent == agent {
-			exact = rules
-			found = true
-		}
-		if g.agent == "*" {
-			global = rules
+		if !t.partial && g.agent == agent {
+			return rules
 		}
 		if t.partial && (g.agent == "*" || strings.Contains(agent, g.agent)) {
 			partial = append(partial, rules...)
 		}
 	}
-	if t.partial {
-		return partial
-	}
-	if found {
-		return exact
-	}
-	return global
+	return partial
 }
 
 func requestURI(source string) string {
@@ -227,10 +233,10 @@ func (t Txt) Allows(source string, userAgent ...string) bool {
 	return denied == 0 || weight(path, allows) >= denied
 }
 
-// CrawlDelay returns an exact agent's delay with global fallback, preserving fractions.
+// CrawlDelay returns a product token's delay with global fallback, preserving fractions.
 // The boolean distinguishes a missing directive from an explicitly empty one.
 func (t Txt) CrawlDelay(userAgent ...string) (string, bool) {
-	agent := agentName(userAgent)
+	agent := productToken(agentName(userAgent))
 	var fallback string
 	hasFallback := false
 	for _, g := range t.groups {
@@ -251,12 +257,13 @@ func (t Txt) CrawlDelay(userAgent ...string) (string, bool) {
 }
 
 // WhyDisallows returns nil when allowed, otherwise literal-prefix reasons.
-// Like PHP, diagnostics use the unnormalized agent, exact then global, without
+// Like PHP, diagnostics use the selected group, then global rules, without
 // expanding wildcards. A denied path can therefore have an empty non-nil result.
 func (t Txt) WhyDisallows(path, userAgent string) []Disallow {
 	if t.Allows(path, userAgent) {
 		return nil
 	}
+	userAgent = t.groupFor(agentName([]string{userAgent}))
 	reasons := []Disallow{}
 	agents := []string{userAgent}
 	if userAgent != "*" {
