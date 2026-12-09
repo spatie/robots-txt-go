@@ -33,6 +33,14 @@ func allowsAdmin() bool {
 
 `txt.WhyDisallows("/admin", "google")[0].UserAgent` is `"*"`. `txt.CrawlDelay()` returns `"1.5", true`. The boolean tells you whether a delay was specified.
 
+User-agent groups match case-insensitive product tokens. For example, `GPTBot`, `GPTBot/1.0` and `GPTBot/2.0 (+https://example.com/bot)` select the same group, whether the group is named `GPTBot` or `GPTBot/1.0`. Punctuation stays significant, so `Bot.One` and `Bot.Two` remain distinct.
+
+Repeated groups for the same product token combine their Allow and Disallow rules. A named group uses only its own rules, even when it is empty or has no Allow rules. Agents without a matching named group use the global `*` rules, including its Allow rules. `CrawlDelay` matches product tokens too and falls back to the global delay when the named group has no delay.
+
+Use `txt.WithPartialMatches()` to combine groups whose names occur anywhere in the supplied user agent, along with the global rules. `ExactMatchesOnly()` restores product-token matching. `IgnoreGlobalGroup()` excludes global rules and delays, and `IncludeGlobalGroup()` restores them. These methods return copies without changing the original parsed value.
+
+The parser accepts LF, CRLF, CR and mixed line endings, tabs after colons, and trailing `#` comments on any directive. Percent-encoded `%23` remains part of a rule. Comments and blank lines between consecutive User-agent directives do not separate those agents.
+
 You can also specify a user agent:
 
 ```go
